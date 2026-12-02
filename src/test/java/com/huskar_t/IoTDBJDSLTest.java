@@ -1,0 +1,124 @@
+package com.huskar_t;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
+import org.apache.iotdb.isession.ITableSession;
+import org.apache.iotdb.isession.pool.ITableSessionPool;
+import org.apache.iotdb.session.pool.TableSessionPoolBuilder;
+import com.sun.jna.NativeLibrary;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class IoTDBJDSLTest {
+
+    @TempDir
+    Path tempDirectory;
+
+    @Test
+    void loadsTableSessionClientWithoutConnectingToIoTDB() {
+        assertNotNull(new TableSessionPoolBuilder());
+    }
+
+    @Test
+    void restoresDatabaseSelectionWhenRealTemplateWritesToEarlierDatabase() throws Exception {
+        System.setProperty("jna.encoding", "GBK");
+        NativeLibrary.addSearchPath("jdsl", Path.of("src", "main", "resources").toAbsolutePath().toString());
+        Path extensionHome = Files.createDirectory(tempDirectory.resolve("extension"));
+        Files.write(extensionHome.resolve("iotdb.xml"), Arrays.asList(
+                "<iotdb><ip>localhost</ip><port>6667</port>",
+                "<username>root</username><password>root</password></iotdb>"), StandardCharsets.UTF_8);
+
+        JSONObject templates = JSON.parseObject(readResource("/template.json"));
+        JSONObject baseTemplate = templates.getJSONObject("jdsl/test_iot");
+        templates.clear();
+        templates.put("jdsl/test_iot/#", cloneJson(baseTemplate));
+        templates.put("jdsl/+/sensor", cloneJson(baseTemplate));
+        templates.put("jdsl/#", cloneJson(baseTemplate));
+
+        String initialJson = JSON.toJSONString(templates);
+        List<String> parserOrder = new ArrayList<>(JSON.parseObject(initialJson).keySet());
+        String[] databases = {"database_a", "database_b", "database_a"};
+        for (int index = 0; index < parserOrder.size(); index++) {
+            templates.getJSONObject(parserOrder.get(index)).put("dbName", databases[index]);
+        }
+        String orderedTemplate = JSON.toJSONString(templates);
+        assertEquals(parserOrder, new ArrayList<>(JSON.parseObject(orderedTemplate).keySet()));
+        Files.write(extensionHome.resolve("template.json"), orderedTemplate.getBytes(StandardCharsets.UTF_8));
+
+        List<String> statements = new ArrayList<>();
+        ITableSession session = proxy(ITableSession.class, (proxy, method, args) -> {
+            if ("executeNonQueryStatement".equals(method.getName())) {
+                statements.add((String) args[0]);
+            }
+            return null;
+        });
+        ITableSessionPool pool = proxy(ITableSessionPool.class, (proxy, method, args) -> {
+            if ("getSession".equals(method.getName())) {
+                return session;
+            }
+            return null;
+        });
+
+        IoTDBJDSL database = new IoTDBJDSL(extensionHome.toString());
+        Field sessionPool = IoTDBJDSL.class.getDeclaredField("sessionPool");
+        sessionPool.setAccessible(true);
+        sessionPool.set(database, pool);
+
+        assertTrue(database.saveData("jdsl/test_iot/sensor",
+                "{\"device\":\"d1\",\"point\":{\"pointName\":\"sunshine\",\"value\":[92]}}"));
+
+        List<String> selectedDatabases = new ArrayList<>();
+        int insertCount = 0;
+        for (String statement : statements) {
+            if (statement.startsWith("USE ")) {
+                selectedDatabases.add(statement.substring("USE ".length()));
+            } else {
+                assertTrue(statement.startsWith("INSERT INTO stb_iot_double "));
+                assertTrue(statement.endsWith("VALUES (NOW(), 't_sunshine', 'd1', 92)"));
+                insertCount++;
+            }
+        }
+        assertEquals(Arrays.asList("database_a", "database_b", "database_a"), selectedDatabases);
+        assertEquals(3, insertCount);
+        database.close();
+    }
+
+    private static JSONObject cloneJson(JSONObject object) {
+        return JSON.parseObject(JSON.toJSONString(object));
+    }
+
+    private static String readResource(String name) throws IOException {
+        try (InputStream input = IoTDBJDSLTest.class.getResourceAsStream(name)) {
+            if (input == null) {
+                throw new IOException("Missing test resource " + name);
+            }
+            byte[] buffer = new byte[8192];
+            StringBuilder contents = new StringBuilder();
+            int count;
+            while ((count = input.read(buffer)) >= 0) {
+                contents.append(new String(buffer, 0, count, StandardCharsets.UTF_8));
+            }
+            return contents.toString();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler handler) {
+        return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler);
+    }
+}

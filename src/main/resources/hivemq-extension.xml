@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hivemq-extension>
+    <id>iotdb-jdsl-extension</id>
+    <version>1.0.0</version>
+    <name>IoTDB JDSL Extension</name>
+    <author>IoTDB Ecosystem</author>
+    <priority>1000</priority>
+</hivemq-extension>

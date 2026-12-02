@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<iotdb>
+    <ip>127.0.0.1</ip>
+    <port>6667</port>
+    <username>root</username>
+    <password>change-me</password>
+    <poolSize>4</poolSize>
+</iotdb>
