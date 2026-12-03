@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>org.iotdbeco</groupId>
+    <groupId>io.github.iotdb-ecosystem</groupId>
     <artifactId>hivemq-iotdb-jdsl-extension</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <name>IoTDB JDSL Extension</name>
