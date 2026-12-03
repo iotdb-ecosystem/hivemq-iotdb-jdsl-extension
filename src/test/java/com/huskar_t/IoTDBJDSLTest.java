@@ -23,6 +23,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class IoTDBJDSLTest {
 
@@ -36,8 +37,10 @@ class IoTDBJDSLTest {
 
     @Test
     void restoresDatabaseSelectionWhenRealTemplateWritesToEarlierDatabase() throws Exception {
+        assumeTrue(nativeParserAvailable(), "JDSL native parser has no build for "
+                + System.getProperty("os.name") + "/" + System.getProperty("os.arch")
+                + "; the bundled libraries are x86-64 builds");
         System.setProperty("jna.encoding", "GBK");
-        NativeLibrary.addSearchPath("jdsl", Path.of("src", "main", "resources").toAbsolutePath().toString());
         Path extensionHome = Files.createDirectory(tempDirectory.resolve("extension"));
         Files.write(extensionHome.resolve("iotdb.xml"), Arrays.asList(
                 "<iotdb><ip>localhost</ip><port>6667</port>",
@@ -96,6 +99,16 @@ class IoTDBJDSLTest {
         assertEquals(Arrays.asList("database_a", "database_b", "database_a"), selectedDatabases);
         assertEquals(3, insertCount);
         database.close();
+    }
+
+    private static boolean nativeParserAvailable() {
+        try {
+            NativeLibrary.addSearchPath("jdsl", Path.of("src", "main", "resources").toAbsolutePath().toString());
+            NativeLibrary.getInstance("jdsl");
+            return true;
+        } catch (LinkageError missingBuild) {
+            return false;
+        }
     }
 
     private static JSONObject cloneJson(JSONObject object) {

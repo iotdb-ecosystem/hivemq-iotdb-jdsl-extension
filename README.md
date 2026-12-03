@@ -1,32 +1,92 @@
-# IoTDB JDSL Extension
+# HiveMQ IoTDB JDSL Extension
 
-An MQTT broker extension that maps published JSON payloads to table-model records in IoTDB using configurable JDSL templates.
+English | [中文](README_ZH.md)
 
-## Requirements
+A HiveMQ 4 extension that maps MQTT JSON payloads to IoTDB Table-model records with JDSL templates over the IoTDB session API (Thrift RPC, port 6667).
 
-- Java 11 or newer
-- Maven 3.8 or newer
-- A compatible HiveMQ broker
-- An IoTDB server with the table session endpoint enabled
+[![CI](https://github.com/iotdb-ecosystem/hivemq-iotdb-jdsl-extension/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iotdb-ecosystem/hivemq-iotdb-jdsl-extension/actions/workflows/ci.yml)
 
-## Build and test
+## What it does
 
-Run the focused unit suite and build the extension distribution:
+- Matches each publish topic against the patterns in `template.json` and renders the matching `payloadTemplate` with the JDSL parser.
+- Selects the configured database with `USE <dbName>` and writes one row per publish with `INSERT INTO <sTableName>_<type> ... VALUES (NOW(), ...)`.
+- Creates the configured databases and tables when it connects; numeric and boolean values are stored as `DOUBLE`, strings as `STRING`.
+- Keeps an `ITableSessionPool` of `poolSize` sessions to the endpoint in `iotdb.xml`.
 
-```powershell
-mvn clean verify
+## Compatibility
+
+| IoTDB version | Data model | Protocol | JDK |
+|---|---|---|---|
+| 2.x | Table | IoTDB session API (Thrift RPC, `iotdb-session` 2.0.8, default port 6667) | Java 11 or newer |
+
+- HiveMQ extension SDK 4.4.0 (`provided`), fastjson, dom4j and Caffeine for template parsing and caching.
+- The JDSL parser jar is vendored in `lib-repo/` and its native libraries are x86-64 builds for Linux, macOS and Windows; on other architectures template rendering has no native build.
+
+## Build
+
+Prerequisites: a JDK 11 or newer and Maven 3.8 or newer. CI builds with Temurin 11.
+
+```sh
+git clone https://github.com/iotdb-ecosystem/hivemq-iotdb-jdsl-extension.git
+cd hivemq-iotdb-jdsl-extension
+mvn -B -ntp verify
 ```
 
-The build produces `target/hivemq-iotdb-jdsl-extension-1.0.0-SNAPSHOT-distribution.zip`. The unit tests do not require a running broker or IoTDB server.
+The vendored parser is published through the in-repository `file://` Maven repository `lib-repo/`, so the clone builds without any manual `install-file` step. The build produces `target/hivemq-iotdb-jdsl-extension-1.0.0-SNAPSHOT-distribution.zip`.
 
-## Configure
+## Test
 
-Extract the distribution into the broker's `extensions` directory. Update `iotdb.xml` with the server address, RPC port, username, password, and connection pool size. Keep credentials private and restrict network access to the configured endpoint.
+```sh
+mvn -B -ntp verify
+```
 
-Edit `template.json` to define topic patterns, payload mappings, target database and table names, tag columns, and retention. Numeric and boolean values are stored as `DOUBLE`; string values use `STRING`. The extension creates configured databases and tables when it connects.
+Six unit tests cover template matching, SQL generation and database selection against mocked sessions; no broker and no IoTDB instance are needed, and this is exactly the command CI runs. The one test that renders a template with the real JDSL parser is skipped when the platform has no matching native build.
 
-The included example accepts a JSON payload on `jdsl/test_iot` and maps its device and point fields into a table-model record. Replace it with the topics and mappings used by your deployment.
+## Configuration
 
-## Components
+| Key in `iotdb.xml` | Default | Meaning |
+|---|---|---|
+| `ip` | `127.0.0.1` | IoTDB endpoint host |
+| `port` | `6667` | Thrift RPC port |
+| `username`, `password` | `root`, `change-me` | Server credentials |
+| `poolSize` | `4` | Session pool size |
 
-The parser dependency in `lib/` and the native parser libraries in the extension resources are required by the template engine. They are included for reproducible builds and deployment.
+| Key in `template.json` | Meaning |
+|---|---|
+| `dbName` | Target database |
+| `sTableName` | Base table name; the value type is appended (`stb_iot_double`) |
+| `tableName` | Per-row table-name template, for example `$pointName$` |
+| `tagsMap` | Payload fields mapped to TAG columns |
+| `keep` | Retention in days |
+| `payloadTemplate` | JSON template rendered with `$name$` placeholders |
+
+```json
+"jdsl/test_iot": {
+  "dbName": "db",
+  "sTableName": "stb_iot",
+  "tableName": "$pointName$",
+  "keep": 365,
+  "tagsMap": {"device": "$device$"},
+  "payloadTemplate": "{\"device\":\"$device$\",\"point\":{\"pointName\":\"$pointName$\",\"value\":[\"$value$\"]}}",
+  "value": "$value$"
+}
+```
+
+## Usage
+
+```sh
+unzip target/hivemq-iotdb-jdsl-extension-1.0.0-SNAPSHOT-distribution.zip -d /opt/hivemq/extensions
+# edit iotdb.xml and template.json in /opt/hivemq/extensions/iotdb-jdsl-extension/
+# then restart or reload the broker
+```
+
+The shipped template accepts `{"device":"d1","point":{"pointName":"sunshine","value":[92]}}` on `jdsl/test_iot/sensor` and writes one row into the table database.
+
+## Project status
+
+Upstream candidate. Intended for the HiveMQ community extensions; maintainers of that catalog are welcome to adopt this code — open an issue and we will transfer or co-maintain it.
+
+## License
+
+Apache-2.0. See [LICENSE.txt](LICENSE.txt).
+
