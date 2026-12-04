@@ -8,9 +8,12 @@ import com.huskar_t.jdsl.CParseResult;
 import com.huskar_t.jdsl.Config;
 import com.huskar_t.jdsl.JDSL;
 import com.huskar_t.jdsl.ParseResult;
+import org.apache.iotdb.isession.pool.ISessionPool;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.pool.ITableSessionPool;
+import org.apache.iotdb.session.pool.SessionPool;
 import org.apache.iotdb.session.pool.TableSessionPoolBuilder;
+import org.apache.tsfile.enums.TSDataType;
 import org.dom4j.Element;
 import org.dom4j.io.SAXReader;
 import org.slf4j.Logger;
@@ -26,6 +29,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -44,6 +48,7 @@ public final class IoTDBJDSL implements TelemetrySink {
     private final int port;
     private final String username;
     private final String password;
+    private final String model;
     private final int poolSize;
     private final Map<String, Template> templates = new HashMap<>();
     private final List<String[]> topics = new ArrayList<>();
@@ -53,7 +58,9 @@ public final class IoTDBJDSL implements TelemetrySink {
             .build();
 
     private final JDSL jdsl;
+    private ISessionPool treeSessionPool;
     private ITableSessionPool sessionPool;
+    private final Set<String> treeTimeseries = new HashSet<>();
 
     public IoTDBJDSL(String basePath) throws Exception {
         this.basePath = basePath;
@@ -63,6 +70,11 @@ public final class IoTDBJDSL implements TelemetrySink {
         this.port = portText == null || portText.isEmpty() ? DEFAULT_PORT : Integer.parseInt(portText);
         this.username = requiredText(root, "username");
         this.password = requiredText(root, "password");
+        String configuredModel = root.elementTextTrim("model");
+        this.model = configuredModel == null || configuredModel.isEmpty() ? "table" : configuredModel.toLowerCase(Locale.ROOT);
+        if (!"table".equals(this.model) && !"tree".equals(this.model)) {
+            throw new IllegalArgumentException("IoTDB model must be table or tree");
+        }
         String poolSizeText = root.elementTextTrim("poolSize");
         this.poolSize = poolSizeText == null || poolSizeText.isEmpty()
                 ? DEFAULT_POOL_SIZE
@@ -99,8 +111,10 @@ public final class IoTDBJDSL implements TelemetrySink {
             String database = IoTDBSql.requireIdentifier(config.dbName, "database");
             String stableName = IoTDBSql.requireIdentifier(config.sTableName, "super-table");
             List<String> tagNames = resolveTagNames(config, parsed.result);
-            addSchema(database, stableName + "_double", tagNames, false, config.keep);
-            addSchema(database, stableName + "_string", tagNames, true, config.keep);
+            if (!"tree".equals(model)) {
+                addSchema(database, stableName + "_double", tagNames, false, config.keep);
+                addSchema(database, stableName + "_string", tagNames, true, config.keep);
+            }
             this.templates.put(topic, new Template(parsed.result, database, stableName, tagNames));
             this.topics.add(topicItems);
         }
@@ -168,6 +182,25 @@ public final class IoTDBJDSL implements TelemetrySink {
     @Override
     public boolean connect() {
         try {
+            if ("tree".equals(model)) {
+                treeSessionPool = new SessionPool.Builder()
+                        .nodeUrls(Collections.singletonList(ip + ":" + port))
+                        .user(username)
+                        .password(password)
+                        .maxSize(poolSize)
+                        .connectionTimeoutInMs((int) CONNECTION_TIMEOUT_MS)
+                        .waitToGetSessionTimeoutInMs(SESSION_WAIT_TIMEOUT_MS)
+                        .queryTimeoutInMs(QUERY_TIMEOUT_MS)
+                        .build();
+                Set<String> createdDatabases = new HashSet<>();
+                for (Template template : templates.values()) {
+                    if (createdDatabases.add(template.database)) {
+                        treeSessionPool.executeNonQueryStatement("CREATE DATABASE IF NOT EXISTS "
+                                + IoTDBSql.treeDatabase(template.database));
+                    }
+                }
+                return true;
+            }
             sessionPool = new TableSessionPoolBuilder()
                     .nodeUrls(Collections.singletonList(ip + ":" + port))
                     .user(username)
@@ -199,8 +232,11 @@ public final class IoTDBJDSL implements TelemetrySink {
     @Override
     public boolean saveData(String topic, String payload) {
         TopicMath[] matchedTopics = matchedTopics(topic);
-        if (matchedTopics.length == 0 || sessionPool == null) {
+        if (matchedTopics.length == 0 || ("tree".equals(model) ? treeSessionPool == null : sessionPool == null)) {
             return false;
+        }
+        if ("tree".equals(model)) {
+            return saveTreeData(matchedTopics, payload);
         }
         try (ITableSession session = sessionPool.getSession()) {
             String currentDatabase = null;
@@ -221,6 +257,42 @@ public final class IoTDBJDSL implements TelemetrySink {
                         currentDatabase = record.getDatabase();
                     }
                     session.executeNonQueryStatement(IoTDBSql.insert(record, template.tagNames));
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            log.error("Save data to IoTDB failed", e);
+            return false;
+        }
+    }
+
+    private boolean saveTreeData(TopicMath[] matchedTopics, String payload) {
+        try {
+            for (TopicMath matchedTopic : matchedTopics) {
+                Template template = templates.get(matchedTopic.topic);
+                String[] statements = jdsl.Read(template.parseResult, payload, matchedTopic.templateValue);
+                for (String statement : statements) {
+                    IoTDBSql.ImportRecord record = IoTDBSql.parseImport(statement);
+                    if (!template.database.equals(record.getDatabase())) {
+                        throw new IllegalArgumentException("JDSL output database differs from its template");
+                    }
+                    String expectedTable = template.stableName + (record.isStringValue() ? "_string" : "_double");
+                    if (!expectedTable.equals(record.getTable())) {
+                        throw new IllegalArgumentException("JDSL output table differs from its template");
+                    }
+                    String devicePath = IoTDBSql.treeDevicePath(record, template.tagNames);
+                    String timeseriesPath = devicePath + ".value";
+                    synchronized (treeTimeseries) {
+                        if (!treeTimeseries.contains(timeseriesPath)) {
+                            treeSessionPool.executeNonQueryStatement(
+                                    IoTDBSql.createTreeTimeseries(devicePath, record.isStringValue()));
+                            treeTimeseries.add(timeseriesPath);
+                        }
+                    }
+                    treeSessionPool.insertRecord(devicePath, System.currentTimeMillis(),
+                            Collections.singletonList("value"),
+                            Collections.singletonList(record.isStringValue() ? TSDataType.STRING : TSDataType.DOUBLE),
+                            Collections.singletonList(record.getTypedValue()));
                 }
             }
             return true;
@@ -277,10 +349,15 @@ public final class IoTDBJDSL implements TelemetrySink {
 
     @Override
     public void close() {
+        if (treeSessionPool != null) {
+            treeSessionPool.close();
+            treeSessionPool = null;
+        }
         if (sessionPool != null) {
             sessionPool.close();
             sessionPool = null;
         }
+        treeTimeseries.clear();
     }
 
     private static final class Template {

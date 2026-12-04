@@ -4,5 +4,6 @@
     <port>6667</port>
     <username>root</username>
     <password>change-me</password>
+    <model>table</model>
     <poolSize>4</poolSize>
 </iotdb>

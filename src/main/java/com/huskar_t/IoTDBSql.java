@@ -21,6 +21,56 @@ public final class IoTDBSql {
         return "USE " + requireIdentifier(database, "database");
     }
 
+    public static String treeDatabase(String database) {
+        return "root." + requireIdentifier(database, "database");
+    }
+
+    public static String treeDevicePath(ImportRecord record, List<String> tagNames) {
+        if (tagNames.size() != record.tagValues.size()) {
+            throw new IllegalArgumentException("JDSL tag count does not match the configured tag columns");
+        }
+        List<String> path = new ArrayList<>();
+        path.add("root");
+        path.add(requireIdentifier(record.database, "database"));
+        path.add(requireIdentifier(record.table, "table"));
+        path.add(requireIdentifier(record.childTable, "child table"));
+        for (int index = 0; index < tagNames.size(); index++) {
+            path.add(encodeTreeNode(tagNames.get(index)) + "_" + encodeTreeNode(record.tagValues.get(index)));
+        }
+        return String.join(".", path);
+    }
+
+    public static String createTreeTimeseries(String devicePath, boolean stringValue) {
+        String type = stringValue ? "STRING" : "DOUBLE";
+        String encoding = stringValue ? "PLAIN" : "GORILLA";
+        return "CREATE TIMESERIES IF NOT EXISTS " + devicePath + ".value WITH DATATYPE=" + type
+                + ", ENCODING=" + encoding;
+    }
+
+    private static String encodeTreeNode(String value) {
+        if (value == null) {
+            throw new IllegalArgumentException("Tree path node cannot be empty");
+        }
+        if (value.isEmpty()) return "_EMPTY_";
+        StringBuilder encoded = new StringBuilder();
+        for (int offset = 0; offset < value.length();) {
+            int codePoint = value.codePointAt(offset);
+            offset += Character.charCount(codePoint);
+            if (codePoint >= 'a' && codePoint <= 'z' || codePoint >= 'A' && codePoint <= 'Z'
+                    || codePoint >= '0' && codePoint <= '9') {
+                encoded.appendCodePoint(codePoint);
+            } else if (codePoint <= 0xffff) {
+                encoded.append(String.format("_x%04X_", codePoint));
+            } else {
+                encoded.append(String.format("_u%06X_", codePoint));
+            }
+        }
+        if (encoded.charAt(0) >= '0' && encoded.charAt(0) <= '9') {
+            encoded.insert(0, "n_");
+        }
+        return encoded.toString();
+    }
+
     public static String createTable(String table,
                                      List<String> tagNames,
                                      boolean stringValue,
@@ -307,6 +357,17 @@ public final class IoTDBSql {
 
         public boolean isStringValue() {
             return stringValue;
+        }
+
+        public Object getTypedValue() {
+            if (stringValue) {
+                return unquote(valueLiteral, '\'');
+            }
+            double value = Double.parseDouble(valueLiteral);
+            if (!Double.isFinite(value)) {
+                throw new IllegalArgumentException("Numeric JDSL value is outside the supported range");
+            }
+            return value;
         }
     }
 

@@ -3,8 +3,10 @@ package com.huskar_t;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import org.apache.iotdb.isession.ITableSession;
+import org.apache.iotdb.isession.pool.ISessionPool;
 import org.apache.iotdb.isession.pool.ITableSessionPool;
 import org.apache.iotdb.session.pool.TableSessionPoolBuilder;
+import org.apache.tsfile.enums.TSDataType;
 import com.sun.jna.NativeLibrary;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -99,6 +102,53 @@ class IoTDBJDSLTest {
         assertEquals(Arrays.asList("database_a", "database_b", "database_a"), selectedDatabases);
         assertEquals(3, insertCount);
         database.close();
+    }
+
+    @Test
+    void writesTreeModelRecordsThroughTreeSessionPool() throws Exception {
+        assumeTrue(nativeParserAvailable(), "JDSL native parser has no build for "
+                + System.getProperty("os.name") + "/" + System.getProperty("os.arch")
+                + "; the bundled libraries are x86-64 builds");
+        System.setProperty("jna.encoding", "GBK");
+        Path extensionHome = Files.createDirectory(tempDirectory.resolve("tree-extension"));
+        Files.write(extensionHome.resolve("iotdb.xml"), Arrays.asList(
+                "<iotdb><ip>localhost</ip><port>6667</port>",
+                "<username>root</username><password>root</password><model>tree</model></iotdb>"),
+                StandardCharsets.UTF_8);
+        JSONObject templates = JSON.parseObject(readResource("/template.json"));
+        JSONObject baseTemplate = cloneJson(templates.getJSONObject("jdsl/test_iot"));
+        templates.clear();
+        templates.put("jdsl/test_iot/#", baseTemplate);
+        Files.write(extensionHome.resolve("template.json"),
+                JSON.toJSONString(templates).getBytes(StandardCharsets.UTF_8));
+
+        List<String> statements = new ArrayList<>();
+        List<Object[]> inserts = new ArrayList<>();
+        ISessionPool pool = proxy(ISessionPool.class, (proxy, method, args) -> {
+            if ("executeNonQueryStatement".equals(method.getName())) {
+                statements.add((String) args[0]);
+            } else if ("insertRecord".equals(method.getName()) && args.length == 5) {
+                inserts.add(args);
+            }
+            return null;
+        });
+
+        IoTDBJDSL sink = new IoTDBJDSL(extensionHome.toString());
+        Field treeSessionPool = IoTDBJDSL.class.getDeclaredField("treeSessionPool");
+        treeSessionPool.setAccessible(true);
+        treeSessionPool.set(sink, pool);
+
+        assertTrue(sink.saveData("jdsl/test_iot/sensor",
+                "{\"device\":\"d1\",\"point\":{\"pointName\":\"sunshine\",\"value\":[92]}}"));
+        assertEquals(Arrays.asList(
+                "CREATE TIMESERIES IF NOT EXISTS root.db.stb_iot_double.t_sunshine.device_d1.value "
+                        + "WITH DATATYPE=DOUBLE, ENCODING=GORILLA"), statements);
+        assertEquals(1, inserts.size());
+        assertEquals("root.db.stb_iot_double.t_sunshine.device_d1", inserts.get(0)[0]);
+        assertEquals(Collections.singletonList("value"), inserts.get(0)[2]);
+        assertEquals(Collections.singletonList(TSDataType.DOUBLE), inserts.get(0)[3]);
+        assertEquals(Collections.singletonList(92.0d), inserts.get(0)[4]);
+        sink.close();
     }
 
     private static boolean nativeParserAvailable() {

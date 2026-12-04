@@ -2,22 +2,23 @@
 
 [English](README.md) | 中文
 
-一个 HiveMQ 4 扩展，通过 IoTDB session API（Thrift RPC，端口 6667）把 MQTT JSON 负载按 JDSL 模板映射成 IoTDB Table 模型记录。
+一个 HiveMQ 4 扩展，通过 session API（Thrift RPC，端口 6667）把 MQTT JSON 负载按 JDSL 模板映射成 Tree 或 Table 模型记录。
 
 [![CI](https://github.com/iotdb-ecosystem/hivemq-iotdb-jdsl-extension/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iotdb-ecosystem/hivemq-iotdb-jdsl-extension/actions/workflows/ci.yml)
 
 ## 功能说明
 
 - 把每个发布 topic 与 `template.json` 中的模式匹配，并用 JDSL 解析器渲染对应的 `payloadTemplate`。
-- 先以 `USE <dbName>` 选择数据库，再为每条发布写入一行 `INSERT INTO <sTableName>_<type> ... VALUES (NOW(), ...)`。
-- 连接时创建配置的数据库和表；数值与布尔值存为 `DOUBLE`，字符串存为 `STRING`。
-- 维护一个大小为 `poolSize` 的 `ITableSessionPool`，连接到 `iotdb.xml` 中的端点。
+- Table 模式先以 `USE <dbName>` 选择数据库，再为每条发布写入一行 `INSERT INTO <sTableName>_<type> ... VALUES (NOW(), ...)`。
+- Tree 模式将数据库、稳定表、子表和标签值映射到设备路径，并写入 value 测点。
+- 连接时创建配置的数据库与 schema；数值及布尔值存为 `DOUBLE`，字符串存为 `STRING`。
+- 根据 `iotdb.xml` 的模型设置使用对应的 session pool，连接到配置端点。
 
 ## 兼容性
 
-| IoTDB 版本 | 数据模型 | 协议 | JDK |
+| 服务端版本 | 数据模型 | 协议 | JDK |
 |---|---|---|---|
-| 2.x | Table | IoTDB session API（Thrift RPC，`iotdb-session` 2.0.8，默认端口 6667） | Java 11 及以上 |
+| 2.x | Tree 与 Table | Session API（Thrift RPC，`iotdb-session` 2.0.8，默认端口 6667） | Java 11 及以上 |
 
 - HiveMQ 扩展 SDK 4.4.0（`provided`），fastjson、dom4j 与 Caffeine 用于模板解析与缓存。
 - JDSL 解析器 jar 以 vendor 方式放在 `lib-repo/`，其本地库是 Linux、macOS 与 Windows 的 x86-64 构建；其它架构上没有可用的本地库。
@@ -49,7 +50,10 @@ mvn -B -ntp verify
 | `ip` | `127.0.0.1` | IoTDB 端点主机 |
 | `port` | `6667` | Thrift RPC 端口 |
 | `username`、`password` | `root`、`change-me` | 服务端凭据 |
+| `model` | `table` | 数据模型，可选 `table` 或 `tree` |
 | `poolSize` | `4` | session 池大小 |
+
+Table 模式会创建带类型的表，并将 `keep` 用作表 TTL。Tree 模式在 `root.<dbName>` 下创建数据库，再将每条记录映射到 `root.<dbName>.<sTableName>_<type>.<tableName>.<tagName>_<tagValue>.value`。标签路径节点中非 ASCII 字母和数字的字符会编码为 `_xHHHH_` 序列，补充平面字符会编码为 `_uHHHHHH_`。Tree 模式不应用 `keep` 配置。
 
 | `template.json` 配置项 | 含义 |
 |---|---|

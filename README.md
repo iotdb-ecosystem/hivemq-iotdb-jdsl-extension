@@ -2,22 +2,23 @@
 
 English | [中文](README_ZH.md)
 
-A HiveMQ 4 extension that maps MQTT JSON payloads to IoTDB Table-model records with JDSL templates over the IoTDB session API (Thrift RPC, port 6667).
+A HiveMQ 4 extension that maps MQTT JSON payloads to Tree- or Table-model records with JDSL templates over the session API (Thrift RPC, port 6667).
 
 [![CI](https://github.com/iotdb-ecosystem/hivemq-iotdb-jdsl-extension/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iotdb-ecosystem/hivemq-iotdb-jdsl-extension/actions/workflows/ci.yml)
 
 ## What it does
 
 - Matches each publish topic against the patterns in `template.json` and renders the matching `payloadTemplate` with the JDSL parser.
-- Selects the configured database with `USE <dbName>` and writes one row per publish with `INSERT INTO <sTableName>_<type> ... VALUES (NOW(), ...)`.
-- Creates the configured databases and tables when it connects; numeric and boolean values are stored as `DOUBLE`, strings as `STRING`.
-- Keeps an `ITableSessionPool` of `poolSize` sessions to the endpoint in `iotdb.xml`.
+- In Table mode, selects the configured database with `USE <dbName>` and writes one row per publish with `INSERT INTO <sTableName>_<type> ... VALUES (NOW(), ...)`.
+- In Tree mode, maps the database, stable table, child table, and tag values to a device path and writes the value measurement.
+- Creates the configured databases and schema when it connects; numeric and boolean values are stored as `DOUBLE`, strings as `STRING`.
+- Uses the configured model-specific session pool with `poolSize` sessions to the endpoint in `iotdb.xml`.
 
 ## Compatibility
 
-| IoTDB version | Data model | Protocol | JDK |
+| Server release | Data models | Protocol | JDK |
 |---|---|---|---|
-| 2.x | Table | IoTDB session API (Thrift RPC, `iotdb-session` 2.0.8, default port 6667) | Java 11 or newer |
+| 2.x | Tree and Table | Session API (Thrift RPC, `iotdb-session` 2.0.8, default port 6667) | Java 11 or newer |
 
 - HiveMQ extension SDK 4.4.0 (`provided`), fastjson, dom4j and Caffeine for template parsing and caching.
 - The JDSL parser jar is vendored in `lib-repo/` and its native libraries are x86-64 builds for Linux, macOS and Windows; on other architectures template rendering has no native build.
@@ -49,7 +50,10 @@ Six unit tests cover template matching, SQL generation and database selection ag
 | `ip` | `127.0.0.1` | IoTDB endpoint host |
 | `port` | `6667` | Thrift RPC port |
 | `username`, `password` | `root`, `change-me` | Server credentials |
+| `model` | `table` | Data model: `table` or `tree` |
 | `poolSize` | `4` | Session pool size |
+
+Table mode creates typed tables and applies `keep` as the table TTL. Tree mode creates databases under `root.<dbName>`, then maps each record to `root.<dbName>.<sTableName>_<type>.<tableName>.<tagName>_<tagValue>.value`. Characters other than ASCII letters and digits in tag path nodes are encoded as `_xHHHH_` sequences, with supplementary code points encoded as `_uHHHHHH_`. The `keep` setting is not applied in Tree mode.
 
 | Key in `template.json` | Meaning |
 |---|---|
