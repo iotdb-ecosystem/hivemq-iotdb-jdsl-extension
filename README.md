@@ -86,6 +86,10 @@ The shipped template accepts `{"device":"d1","point":{"pointName":"sunshine","va
 
 Upstream candidate. Intended for the HiveMQ community extensions; maintainers of that catalog are welcome to adopt this code — open an issue and we will transfer or co-maintain it.
 
+## Provenance
+
+This project is the Apache IoTDB counterpart of [`huskar-t/hivemq-tdengine-jdsl-extension`](https://github.com/huskar-t/hivemq-tdengine-jdsl-extension), a TDengine sink integration. Upstream is licensed under Apache-2.0; any upstream code adapted for IoTDB remains under that license. Attribution is recorded in [NOTICE](NOTICE).
+
 ## License
 
 Apache-2.0. See [LICENSE.txt](LICENSE.txt).
