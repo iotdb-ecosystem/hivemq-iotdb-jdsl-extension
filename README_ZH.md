@@ -86,10 +86,6 @@ unzip target/hivemq-iotdb-jdsl-extension-1.0.0-SNAPSHOT-distribution.zip -d /opt
 
 上游候选项目。计划进入 HiveMQ 社区扩展目录；该目录的维护者欢迎接收本代码——请提交 issue，我们会转移代码或共同维护。
 
-## 上游来源
-
-本项目是 [`huskar-t/hivemq-tdengine-jdsl-extension`](https://github.com/huskar-t/hivemq-tdengine-jdsl-extension) 的 Apache IoTDB 对应实现，该上游是面向 TDengine 的消息中间件集成。上游采用 Apache-2.0 协议，本项目改编自上游的部分沿用该协议，署名见 [NOTICE](NOTICE)。
-
 ## 许可证
 
 Apache-2.0，详见 [LICENSE.txt](LICENSE.txt)。
